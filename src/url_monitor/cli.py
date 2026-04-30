@@ -1,0 +1,380 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import signal
+import sys
+from datetime import datetime, timedelta
+from typing import Optional
+from urllib.parse import urlparse
+
+import httpx
+import typer
+
+from url_monitor import __version__
+from url_monitor.checker import Checker, parse_status_spec
+from url_monitor.format import format_duration, format_timestamp, parse_duration
+from url_monitor.monitor import Monitor, MonitorConfig
+from url_monitor.notifier import (
+    CompositeNotifier,
+    DesktopBackend,
+    NtfyBackend,
+    NullNotifier,
+)
+from url_monitor.state import Stats
+
+app = typer.Typer(
+    add_completion=False,
+    help="Poll a URL and send desktop and/or ntfy.sh notifications on downtime.",
+    rich_markup_mode=None,
+)
+
+VALID_PRIORITIES = {"min", "low", "default", "high", "urgent", "max"}
+
+
+def _version_callback(value: bool) -> None:
+    if value:
+        typer.echo(f"url-monitor {__version__}")
+        raise typer.Exit()
+
+
+def _parse_headers(values: list[str]) -> dict[str, str]:
+    headers: dict[str, str] = {}
+    for raw in values:
+        if ":" not in raw:
+            raise typer.BadParameter(
+                f"Header must be 'Key: Value', got {raw!r}"
+            )
+        key, _, value = raw.partition(":")
+        key = key.strip()
+        value = value.strip()
+        if not key:
+            raise typer.BadParameter(f"Empty header name in {raw!r}")
+        headers[key] = value
+    return headers
+
+
+def _parse_channels(value: str) -> set[str]:
+    parts = {p.strip().lower() for p in value.split(",") if p.strip()}
+    valid = {"desktop", "phone", "none"}
+    unknown = parts - valid
+    if unknown:
+        raise typer.BadParameter(
+            f"Unknown notify channel(s): {', '.join(sorted(unknown))}. "
+            f"Choose from: desktop, phone, none."
+        )
+    if "none" in parts and len(parts) > 1:
+        raise typer.BadParameter("'none' cannot be combined with other channels.")
+    return parts
+
+
+def _validate_url(url: str) -> str:
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise typer.BadParameter(
+            f"URL must use http:// or https:// (got {url!r})"
+        )
+    if not parsed.hostname:
+        raise typer.BadParameter(f"URL is missing a hostname: {url!r}")
+    return url
+
+
+def _print_summary(stats: Stats, current_state: str) -> None:
+    started = stats.started_at
+    elapsed = (
+        format_duration(datetime.now(started.tzinfo) - started)
+        if started
+        else "n/a"
+    )
+    uptime = stats.uptime_pct()
+    uptime_str = f"{uptime:.2f}%" if uptime is not None else "n/a"
+    longest = format_duration(stats.longest_downtime) if stats.longest_downtime else "0s"
+    total_down = format_duration(stats.total_downtime) if stats.total_downtime else "0s"
+    typer.echo("")
+    typer.echo("Session summary:")
+    typer.echo(f"  Ran for:        {elapsed}")
+    typer.echo(f"  Polls:          {stats.polls} ({stats.successes} ok, {stats.failures} failed)")
+    typer.echo(f"  Outages:        {stats.outages}")
+    typer.echo(f"  Total downtime: {total_down}")
+    typer.echo(f"  Longest outage: {longest}")
+    typer.echo(f"  Uptime:         {uptime_str}")
+    typer.echo(f"  Final state:    {current_state}")
+
+
+@app.command()
+def main(
+    url: str = typer.Argument(..., help="URL to poll, e.g. https://example.com"),
+    interval: str = typer.Option(
+        "30s", "--interval", "-i", help="Poll interval (e.g. 30s, 1m, 1h)."
+    ),
+    timeout: str = typer.Option(
+        "10s", "--timeout", "-t", help="Per-request timeout."
+    ),
+    down_after: str = typer.Option(
+        "5m",
+        "--down-after",
+        "-d",
+        help="Continuous-downtime threshold for the escalation notification.",
+    ),
+    repeat_escalation: str = typer.Option(
+        "0",
+        "--repeat-escalation",
+        help="If non-zero, re-send escalation every N (e.g. 10m). 0 disables.",
+    ),
+    method: str = typer.Option(
+        "GET", "--method", "-X", help="HTTP method (GET, HEAD, ...)."
+    ),
+    accept_status: str = typer.Option(
+        "200-399",
+        "--accept-status",
+        help="Comma-separated status codes/ranges treated as UP, e.g. '200,204,301-302'.",
+    ),
+    failures_to_down: int = typer.Option(
+        2,
+        "--failures-to-down",
+        min=1,
+        help="Consecutive failures before declaring DOWN.",
+    ),
+    successes_to_up: int = typer.Option(
+        1,
+        "--successes-to-up",
+        min=1,
+        help="Consecutive successes before declaring UP.",
+    ),
+    user_agent: str = typer.Option(
+        f"url-monitor/{__version__}",
+        "--user-agent",
+        help="User-Agent header.",
+    ),
+    headers: list[str] = typer.Option(
+        [],
+        "--header",
+        "-H",
+        help="Extra request header, 'Key: Value'. Repeatable.",
+    ),
+    insecure: bool = typer.Option(
+        False, "--insecure", "-k", help="Disable TLS verification."
+    ),
+    notify: str = typer.Option(
+        "desktop",
+        "--notify",
+        help="Channels: 'desktop', 'phone', 'desktop,phone', or 'none'.",
+    ),
+    ntfy_topic: Optional[str] = typer.Option(
+        None, "--ntfy-topic", help="ntfy topic (required when --notify includes 'phone')."
+    ),
+    ntfy_server: str = typer.Option(
+        "https://ntfy.sh",
+        "--ntfy-server",
+        help="ntfy server base URL (override for self-hosted).",
+    ),
+    ntfy_priority: str = typer.Option(
+        "default",
+        "--ntfy-priority",
+        help="Default ntfy priority for non-critical notifications. "
+        "min/low/default/high/urgent/max.",
+    ),
+    ntfy_token: Optional[str] = typer.Option(
+        None,
+        "--ntfy-token",
+        help="Bearer token for self-hosted ntfy with auth.",
+    ),
+    quiet: bool = typer.Option(
+        False, "--quiet", "-q", help="Suppress console output (notifications still fire)."
+    ),
+    version: Optional[bool] = typer.Option(
+        None,
+        "--version",
+        callback=_version_callback,
+        is_eager=True,
+        help="Show version and exit.",
+    ),
+) -> None:
+    _validate_url(url)
+    try:
+        interval_s = parse_duration(interval)
+        timeout_s = parse_duration(timeout)
+        down_after_s = parse_duration(down_after)
+        repeat_s = parse_duration(repeat_escalation)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+    if interval_s <= 0:
+        raise typer.BadParameter("--interval must be > 0")
+    if timeout_s <= 0:
+        raise typer.BadParameter("--timeout must be > 0")
+    if down_after_s < 0:
+        raise typer.BadParameter("--down-after must be >= 0")
+
+    try:
+        accepted_statuses = parse_status_spec(accept_status)
+    except ValueError as exc:
+        raise typer.BadParameter(f"--accept-status: {exc}") from exc
+
+    extra_headers = _parse_headers(headers)
+    channels = _parse_channels(notify)
+
+    if "phone" in channels and not ntfy_topic:
+        raise typer.BadParameter(
+            "--ntfy-topic is required when --notify includes 'phone'."
+        )
+    if ntfy_priority.lower() not in VALID_PRIORITIES:
+        raise typer.BadParameter(
+            f"--ntfy-priority must be one of {sorted(VALID_PRIORITIES)}."
+        )
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        stream=sys.stderr,
+    )
+
+    try:
+        asyncio.run(
+            _run(
+                url=url,
+                interval_s=interval_s,
+                timeout_s=timeout_s,
+                down_after_s=down_after_s,
+                repeat_s=repeat_s,
+                method=method,
+                accepted_statuses=accepted_statuses,
+                failures_to_down=failures_to_down,
+                successes_to_up=successes_to_up,
+                user_agent=user_agent,
+                extra_headers=extra_headers,
+                insecure=insecure,
+                channels=channels,
+                ntfy_topic=ntfy_topic,
+                ntfy_server=ntfy_server,
+                ntfy_priority=ntfy_priority.lower(),
+                ntfy_token=ntfy_token,
+                quiet=quiet,
+            )
+        )
+    except KeyboardInterrupt:
+        pass
+
+
+async def _run(
+    *,
+    url: str,
+    interval_s: float,
+    timeout_s: float,
+    down_after_s: float,
+    repeat_s: float,
+    method: str,
+    accepted_statuses: set[int],
+    failures_to_down: int,
+    successes_to_up: int,
+    user_agent: str,
+    extra_headers: dict[str, str],
+    insecure: bool,
+    channels: set[str],
+    ntfy_topic: Optional[str],
+    ntfy_server: str,
+    ntfy_priority: str,
+    ntfy_token: Optional[str],
+    quiet: bool,
+) -> None:
+    request_headers = {"User-Agent": user_agent, **extra_headers}
+    client = httpx.AsyncClient(
+        verify=not insecure,
+        follow_redirects=True,
+        headers=request_headers,
+    )
+
+    backends = []
+    if "desktop" in channels:
+        try:
+            backends.append(DesktopBackend(app_name="url-monitor"))
+        except Exception as exc:
+            logging.getLogger(__name__).warning(
+                "Failed to initialize desktop notifications: %s", exc
+            )
+    if "phone" in channels:
+        assert ntfy_topic is not None
+        backends.append(
+            NtfyBackend(
+                client=client,
+                server=ntfy_server,
+                topic=ntfy_topic,
+                default_priority=ntfy_priority,
+                token=ntfy_token,
+            )
+        )
+
+    notifier = CompositeNotifier(backends) if backends else NullNotifier()
+
+    shutdown = asyncio.Event()
+    _install_signal_handlers(shutdown)
+
+    checker = Checker(
+        client=client,
+        url=url,
+        method=method,
+        accepted_statuses=accepted_statuses,
+        timeout=timeout_s,
+    )
+    config = MonitorConfig(
+        url=url,
+        interval=interval_s,
+        down_after=down_after_s,
+        repeat_escalation=repeat_s,
+        failures_to_down=failures_to_down,
+        successes_to_up=successes_to_up,
+        quiet=quiet,
+    )
+    monitor = Monitor(config=config, checker=checker, notifier=notifier, shutdown=shutdown)
+
+    if not quiet:
+        typer.echo(
+            f"url-monitor {__version__} polling {url} every "
+            f"{format_duration(timedelta(seconds=interval_s))} "
+            f"(channels: {','.join(sorted(channels))}). Ctrl+C to stop."
+        )
+
+    try:
+        await monitor.run()
+    finally:
+        pending = list(monitor.inflight_notifications)
+        if pending:
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(*pending, return_exceptions=True),
+                    timeout=5.0,
+                )
+            except asyncio.TimeoutError:
+                pass
+        try:
+            await notifier.aclose()
+        except Exception:
+            pass
+        await client.aclose()
+        _print_summary(monitor.stats, monitor.state.value)
+
+
+def _install_signal_handlers(event: asyncio.Event) -> None:
+    loop = asyncio.get_running_loop()
+
+    def _set() -> None:
+        if not event.is_set():
+            typer.echo("\nShutdown requested, cleaning up...")
+        event.set()
+
+    if sys.platform == "win32":
+        signal.signal(signal.SIGINT, lambda *_: loop.call_soon_threadsafe(_set))
+        try:
+            signal.signal(signal.SIGBREAK, lambda *_: loop.call_soon_threadsafe(_set))  # type: ignore[attr-defined]
+        except (AttributeError, ValueError):
+            pass
+    else:
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            try:
+                loop.add_signal_handler(sig, _set)
+            except NotImplementedError:
+                signal.signal(sig, lambda *_: loop.call_soon_threadsafe(_set))
+
+
+if __name__ == "__main__":
+    app()

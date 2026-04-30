@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import logging.handlers
 import signal
 import sys
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse
 
@@ -182,6 +184,11 @@ def main(
     quiet: bool = typer.Option(
         False, "--quiet", "-q", help="Suppress console output (notifications still fire)."
     ),
+    log_file: Optional[str] = typer.Option(
+        None,
+        "--log-file",
+        help="Append log events to this file (rotates at 5 MB, keeps 3 backups).",
+    ),
     version: Optional[bool] = typer.Option(
         None,
         "--version",
@@ -228,6 +235,20 @@ def main(
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         stream=sys.stderr,
     )
+    if log_file:
+        log_path = Path(log_file).expanduser()
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        fh = logging.handlers.RotatingFileHandler(
+            log_path,
+            maxBytes=5 * 1024 * 1024,
+            backupCount=3,
+            encoding="utf-8",
+        )
+        fh.setLevel(logging.INFO)
+        fh.setFormatter(
+            logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+        )
+        logging.getLogger().addHandler(fh)
 
     try:
         asyncio.run(

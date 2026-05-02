@@ -415,7 +415,7 @@ async def _run(
             pass
         await notification_client.aclose()
         await monitor_client.aclose()
-        _print_summary(monitor.stats, monitor.state.value)
+        _print_summary(monitor.snapshot_stats(), monitor.state.value)
 
 
 def _install_signal_handlers(event: asyncio.Event) -> None:

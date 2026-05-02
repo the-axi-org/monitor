@@ -39,12 +39,11 @@ class DesktopBackend:
     async def send(self, title: str, body: str, severity: Severity) -> None:
         try:
             await self._dn.send(title=title, message=body)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
+        except (Exception, asyncio.CancelledError) as exc:
             if not self._failed_once:
                 logger.warning(
-                    "Desktop notification failed (will keep trying silently): %s", exc
+                    "Desktop notifications unavailable (will stay silent for the rest of this session): %s",
+                    exc,
                 )
                 self._failed_once = True
             else:

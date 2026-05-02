@@ -263,16 +263,16 @@ def main(
             f"--ntfy-priority must be one of {sorted(VALID_PRIORITIES)}."
         )
 
-    if method.upper() == "HEAD" and parsed_json_fields:
-        logging.warning(
-            "--json-field has no effect with --method HEAD (no response body)"
-        )
-
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         stream=sys.stderr,
     )
+
+    if method.upper() == "HEAD" and parsed_json_fields:
+        logging.getLogger(__name__).warning(
+            "--json-field has no effect with --method HEAD (no response body)"
+        )
     if log_file:
         log_path = Path(log_file).expanduser()
         log_path.parent.mkdir(parents=True, exist_ok=True)

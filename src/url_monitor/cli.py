@@ -350,7 +350,7 @@ async def _run(
     if "desktop" in channels:
         try:
             backends.append(DesktopBackend(app_name="url-monitor"))
-        except Exception as exc:
+        except BaseException as exc:
             logging.getLogger(__name__).warning(
                 "Failed to initialize desktop notifications: %s", exc
             )

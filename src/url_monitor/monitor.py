@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
 
@@ -63,6 +63,15 @@ class Monitor:
     @property
     def inflight_notifications(self) -> set[asyncio.Task[None]]:
         return self._inflight
+
+    def snapshot_stats(self) -> Stats:
+        stats = replace(self.stats)
+        if self._outage is not None:
+            downtime = timedelta(
+                seconds=time.monotonic() - self._outage.first_failure_monotonic
+            )
+            stats.record_outage(downtime)
+        return stats
 
     async def run(self) -> None:
         config = self._config

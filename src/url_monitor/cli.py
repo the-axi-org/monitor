@@ -339,11 +339,12 @@ async def _run(
     json_fields: list[tuple[str, list[str]]],
 ) -> None:
     request_headers = {"User-Agent": user_agent, **extra_headers}
-    client = httpx.AsyncClient(
+    monitor_client = httpx.AsyncClient(
         verify=not insecure,
         follow_redirects=True,
         headers=request_headers,
     )
+    notification_client = httpx.AsyncClient()
 
     backends = []
     if "desktop" in channels:
@@ -357,7 +358,7 @@ async def _run(
         assert ntfy_topic is not None
         backends.append(
             NtfyBackend(
-                client=client,
+                client=notification_client,
                 server=ntfy_server,
                 topic=ntfy_topic,
                 default_priority=ntfy_priority,
@@ -371,7 +372,7 @@ async def _run(
     _install_signal_handlers(shutdown)
 
     checker = Checker(
-        client=client,
+        client=monitor_client,
         url=url,
         method=method,
         accepted_statuses=accepted_statuses,
@@ -412,8 +413,9 @@ async def _run(
             await notifier.aclose()
         except Exception:
             pass
-        await client.aclose()
-        _print_summary(monitor.stats, monitor.state.value)
+        await notification_client.aclose()
+        await monitor_client.aclose()
+        _print_summary(monitor.snapshot_stats(), monitor.state.value)
 
 
 def _install_signal_handlers(event: asyncio.Event) -> None:

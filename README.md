@@ -95,6 +95,7 @@ Run `url-monitor --help` for the full option list.
 | `--failures-to-down` | `2` | Consecutive failures before declaring DOWN (debounces flaky links). |
 | `--successes-to-up` | `1` | Consecutive successes before declaring UP. |
 | `--header`, `-H` | — | Repeatable. Extra request header: `Key: Value`. |
+| `--json-field SPEC` | — | Extract a JSON field from the response body. SPEC: `path.to.key` or `label=path.to.key`. Repeatable. |
 | `--insecure`, `-k` | off | Skip TLS certificate verification. |
 | `--notify` | `desktop` | Comma-separated channels: `desktop`, `phone`, `desktop,phone`, or `none`. |
 | `--ntfy-topic` | — | Required when `phone` is in `--notify`. |
@@ -150,6 +151,81 @@ notifications use the `--ntfy-priority` level (default: `default`).
 
 Ctrl+C stops the loop and prints a session summary (polls, outages, total
 downtime, longest outage, uptime %).
+
+---
+
+## JSON field extraction
+
+Use `--json-field` to pull values out of JSON response bodies and include them
+in console output and notifications.
+
+### Syntax
+
+```sh
+# label defaults to the last path segment ("status")
+url-monitor https://example.com/health --json-field status
+
+# explicit label "ver", path build.version
+url-monitor https://example.com/health --json-field "ver=build.version"
+
+# repeatable — include as many fields as needed
+url-monitor https://example.com/health \
+  --json-field status \
+  --json-field "ver=build.version"
+```
+
+### Console output
+
+Extracted fields are appended inline after the state:
+
+```
+[2026-04-30 14:23:11 PDT] UP   status=200 latency=42ms state=UP | status=healthy ver=1.2.3
+```
+
+### Notification bodies
+
+Extracted fields appear as labelled lines after the main message:
+
+- **DOWN**
+  ```
+  URL DOWN: example.com
+  Down since 2026-04-30 14:23:11 PDT
+  Reason: HTTP 503
+  URL: https://example.com/health
+  status: degraded
+  ver: 1.2.2
+  ```
+
+- **STILL DOWN**
+  ```
+  URL STILL DOWN: example.com
+  Down since 2026-04-30 14:23:11 PDT (5m 12s elapsed)
+  Last error: HTTP 503
+  URL: https://example.com/health
+  status: degraded
+  ver: 1.2.2
+  ```
+
+- **RECOVERED**
+  ```
+  URL RECOVERED: example.com
+  Was down since 2026-04-30 14:23:11 PDT
+  Total downtime: 7m 41s
+  Recovered at: 2026-04-30 14:30:52 PDT
+  status: healthy
+  ver: 1.2.3
+  ```
+
+### Behaviour contract
+
+- Extraction runs on every poll that receives a response, including non-2xx responses.
+- Network failures (no response body) produce no extracted block.
+- Each notification shows only the values from the poll that triggered it — no carry-over from previous polls.
+- Non-JSON bodies, missing keys, and unreachable paths are silently skipped.
+- Only object/dict traversal is supported. Array indexing (e.g. `items.0.name`) is silently dropped.
+- Response bodies larger than 1 MB skip extraction entirely.
+- Values are truncated at 200 characters with a trailing `…`.
+- `--method HEAD` produces no response body; `--json-field` has no effect and logs a warning.
 
 ---
 

@@ -18,6 +18,7 @@ class Result:
     status: int | None
     error: str | None
     latency_ms: float
+    extracted: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass

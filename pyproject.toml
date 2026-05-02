@@ -1,0 +1,46 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "url-monitor"
+version = "0.1.0"
+description = "Cross-platform CLI that polls a URL and notifies on downtime via desktop and/or ntfy.sh."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "url-monitor contributors" }]
+keywords = ["monitoring", "uptime", "url", "cli", "notifications", "ntfy"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: System Administrators",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: System :: Monitoring",
+]
+dependencies = [
+    "httpx>=0.27",
+    "typer>=0.12",
+    "desktop-notifier>=6.0",
+]
+
+[project.scripts]
+url-monitor = "url_monitor.cli:app"
+
+[project.urls]
+Repository = "https://github.com/anknnnd-ai-companion/monitor"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/url_monitor"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/README.md", "/pyproject.toml"]

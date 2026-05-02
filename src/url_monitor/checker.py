@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import ssl
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 
 import httpx
 
 from url_monitor.state import Result
+
+_MISSING = object()
+_MAX_BODY_BYTES = 1 * 1024 * 1024
+_MAX_VALUE_LEN = 200
 
 
 def parse_status_spec(spec: str) -> set[int]:
@@ -36,12 +40,14 @@ class Checker:
         method: str,
         accepted_statuses: Iterable[int],
         timeout: float,
+        json_fields: Sequence[tuple[str, list[str]]] = (),
     ) -> None:
         self._client = client
         self._url = url
         self._method = method.upper()
         self._accepted = set(accepted_statuses)
         self._timeout = timeout
+        self._json_fields = json_fields
 
     async def check(self) -> Result:
         start = time.monotonic()
@@ -67,15 +73,44 @@ class Checker:
             return self._fail(start, f"HTTP error: {exc}")
 
         latency_ms = (time.monotonic() - start) * 1000
+        extracted = self._extract(response)
         status = response.status_code
         if status in self._accepted:
-            return Result(ok=True, status=status, error=None, latency_ms=latency_ms)
+            return Result(ok=True, status=status, error=None, latency_ms=latency_ms, extracted=extracted)
         return Result(
             ok=False,
             status=status,
             error=f"HTTP {status}",
             latency_ms=latency_ms,
+            extracted=extracted,
         )
+
+    def _extract(self, response: httpx.Response) -> dict[str, str]:
+        if not self._json_fields:
+            return {}
+        if len(response.content) > _MAX_BODY_BYTES:
+            return {}
+        try:
+            data = response.json()
+        except Exception:
+            return {}
+        result: dict[str, str] = {}
+        for label, path in self._json_fields:
+            node: object = data
+            for segment in path:
+                if not isinstance(node, dict):
+                    node = _MISSING
+                    break
+                node = node.get(segment, _MISSING)
+                if node is _MISSING:
+                    break
+            if node is _MISSING:
+                continue
+            value = str(node)
+            if len(value) > _MAX_VALUE_LEN:
+                value = value[:_MAX_VALUE_LEN] + "…"
+            result[label] = value
+        return result
 
     def _fail(self, start: float, message: str) -> Result:
         latency_ms = (time.monotonic() - start) * 1000

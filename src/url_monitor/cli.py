@@ -56,6 +56,30 @@ def _parse_headers(values: list[str]) -> dict[str, str]:
     return headers
 
 
+def _parse_json_fields(values: list[str]) -> list[tuple[str, list[str]]]:
+    result: list[tuple[str, list[str]]] = []
+    for raw in values:
+        if "=" in raw:
+            label, _, path_str = raw.partition("=")
+            if not label:
+                raise typer.BadParameter(f"Empty label in --json-field {raw!r}")
+        else:
+            path_str = raw
+            label = ""
+        segments = path_str.split(".")
+        if not label:
+            label = segments[-1] if segments else ""
+        if not label:
+            raise typer.BadParameter(f"Empty label in --json-field {raw!r}")
+        for seg in segments:
+            if not seg:
+                raise typer.BadParameter(
+                    f"Empty path segment in --json-field {raw!r}"
+                )
+        result.append((label, segments))
+    return result
+
+
 def _parse_channels(value: str) -> set[str]:
     parts = {p.strip().lower() for p in value.split(",") if p.strip()}
     valid = {"desktop", "phone", "none"}
@@ -154,6 +178,14 @@ def main(
         "-H",
         help="Extra request header, 'Key: Value'. Repeatable.",
     ),
+    json_fields: list[str] = typer.Option(
+        [],
+        "--json-field",
+        help=(
+            "Extract a JSON field from the response body. "
+            "SPEC: path.to.key or label=path.to.key. Repeatable."
+        ),
+    ),
     insecure: bool = typer.Option(
         False, "--insecure", "-k", help="Disable TLS verification."
     ),
@@ -219,6 +251,7 @@ def main(
         raise typer.BadParameter(f"--accept-status: {exc}") from exc
 
     extra_headers = _parse_headers(headers)
+    parsed_json_fields = _parse_json_fields(json_fields)
     channels = _parse_channels(notify)
 
     if "phone" in channels and not ntfy_topic:
@@ -235,6 +268,11 @@ def main(
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         stream=sys.stderr,
     )
+
+    if method.upper() == "HEAD" and parsed_json_fields:
+        logging.getLogger(__name__).warning(
+            "--json-field has no effect with --method HEAD (no response body)"
+        )
     if log_file:
         log_path = Path(log_file).expanduser()
         log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -271,6 +309,7 @@ def main(
                 ntfy_priority=ntfy_priority.lower(),
                 ntfy_token=ntfy_token,
                 quiet=quiet,
+                json_fields=parsed_json_fields,
             )
         )
     except KeyboardInterrupt:
@@ -297,6 +336,7 @@ async def _run(
     ntfy_priority: str,
     ntfy_token: Optional[str],
     quiet: bool,
+    json_fields: list[tuple[str, list[str]]],
 ) -> None:
     request_headers = {"User-Agent": user_agent, **extra_headers}
     client = httpx.AsyncClient(
@@ -336,6 +376,7 @@ async def _run(
         method=method,
         accepted_statuses=accepted_statuses,
         timeout=timeout_s,
+        json_fields=json_fields,
     )
     config = MonitorConfig(
         url=url,

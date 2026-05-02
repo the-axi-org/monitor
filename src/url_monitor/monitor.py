@@ -15,6 +15,12 @@ from url_monitor.state import Outage, Result, State, Stats
 logger = logging.getLogger(__name__)
 
 
+def _format_extracted(extracted: dict[str, str]) -> str:
+    if not extracted:
+        return ""
+    return "\n" + "\n".join(f"{k}: {v}" for k, v in extracted.items())
+
+
 @dataclass
 class MonitorConfig:
     url: str
@@ -91,7 +97,7 @@ class Monitor:
         self._maybe_print_status(result)
 
         if self._state in (State.DOWN, State.DOWN_ESCALATED):
-            self._maybe_escalate()
+            self._maybe_escalate(result.extracted)
 
     def _on_success(self, result: Result) -> None:
         self._consecutive_fails = 0
@@ -101,7 +107,7 @@ class Monitor:
 
         if self._state in (State.DOWN, State.DOWN_ESCALATED):
             if self._consecutive_successes >= self._config.successes_to_up:
-                self._transition_to_up()
+                self._transition_to_up(result.extracted)
         elif self._state is State.UNKNOWN:
             self._state = State.UP
 
@@ -129,9 +135,9 @@ class Monitor:
             last_reason=result.error or "unknown",
         )
         self._state = State.DOWN
-        self._notify_down(self._outage)
+        self._notify_down(self._outage, result.extracted)
 
-    def _maybe_escalate(self) -> None:
+    def _maybe_escalate(self, extracted: dict[str, str]) -> None:
         outage = self._outage
         if outage is None:
             return
@@ -146,7 +152,7 @@ class Monitor:
             outage.escalated_monotonic = now_mono
             outage.last_repeat_monotonic = now_mono
             self._state = State.DOWN_ESCALATED
-            self._notify_escalation(outage, elapsed)
+            self._notify_escalation(outage, elapsed, extracted)
             return
 
         if (
@@ -157,9 +163,9 @@ class Monitor:
             >= self._config.repeat_escalation
         ):
             outage.last_repeat_monotonic = now_mono
-            self._notify_escalation(outage, elapsed, repeat=True)
+            self._notify_escalation(outage, elapsed, extracted, repeat=True)
 
-    def _transition_to_up(self) -> None:
+    def _transition_to_up(self, extracted: dict[str, str]) -> None:
         assert self._outage is not None
         outage = self._outage
         recovered_at = self._now_wall()
@@ -167,21 +173,22 @@ class Monitor:
             seconds=time.monotonic() - outage.first_failure_monotonic
         )
         self.stats.record_outage(downtime)
-        self._notify_recovered(outage, recovered_at, downtime)
+        self._notify_recovered(outage, recovered_at, downtime, extracted)
         self._state = State.UP
         self._outage = None
 
-    def _notify_down(self, outage: Outage) -> None:
+    def _notify_down(self, outage: Outage, extracted: dict[str, str]) -> None:
         title = f"URL DOWN: {self._host}"
         body = (
             f"Down since {format_timestamp(outage.first_failure_at)}\n"
             f"Reason: {outage.last_reason}\n"
             f"URL: {self._config.url}"
+            + _format_extracted(extracted)
         )
         self._dispatch(title, body, Severity.HIGH)
 
     def _notify_escalation(
-        self, outage: Outage, elapsed_s: float, repeat: bool = False
+        self, outage: Outage, elapsed_s: float, extracted: dict[str, str], repeat: bool = False
     ) -> None:
         elapsed = format_duration(timedelta(seconds=elapsed_s))
         prefix = "URL STILL DOWN"
@@ -191,19 +198,21 @@ class Monitor:
             f"({elapsed} elapsed)\n"
             f"Last error: {outage.last_reason}\n"
             f"URL: {self._config.url}"
+            + _format_extracted(extracted)
         )
         if repeat:
             body = f"[repeat] {body}"
         self._dispatch(title, body, Severity.HIGH)
 
     def _notify_recovered(
-        self, outage: Outage, recovered_at: datetime, downtime: timedelta
+        self, outage: Outage, recovered_at: datetime, downtime: timedelta, extracted: dict[str, str]
     ) -> None:
         title = f"URL RECOVERED: {self._host}"
         body = (
             f"Was down since {format_timestamp(outage.first_failure_at)}\n"
             f"Total downtime: {format_duration(downtime)}\n"
             f"Recovered at: {format_timestamp(recovered_at)}"
+            + _format_extracted(extracted)
         )
         self._dispatch(title, body, Severity.NORMAL)
 
@@ -221,15 +230,22 @@ class Monitor:
         if self._config.quiet:
             return
         ts = format_timestamp(self._now_wall())
+        extracted_inline = (
+            " | " + " ".join(f"{k}={v}" for k, v in result.extracted.items())
+            if result.extracted
+            else ""
+        )
         if result.ok:
             line = (
                 f"[{ts}] UP   status={result.status} "
                 f"latency={result.latency_ms:.0f}ms state={self._state.value}"
+                + extracted_inline
             )
         else:
             line = (
                 f"[{ts}] DOWN {result.error} "
                 f"latency={result.latency_ms:.0f}ms state={self._state.value}"
+                + extracted_inline
             )
         print(line, flush=True)
 

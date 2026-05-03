@@ -26,12 +26,32 @@ from url_monitor.notifier import (
 from url_monitor.state import Stats
 
 app = typer.Typer(
-    add_completion=False,
+    add_completion=True,
     help="Poll a URL and send desktop and/or ntfy.sh notifications on downtime.",
     rich_markup_mode=None,
 )
 
 VALID_PRIORITIES = {"min", "low", "default", "high", "urgent", "max"}
+
+_HTTP_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+_NOTIFY_CHANNELS = ["desktop", "phone", "desktop,phone", "none"]
+_DURATION_SUGGESTIONS = ["5s", "10s", "30s", "1m", "2m", "5m", "10m", "30m", "1h"]
+
+
+def _complete_method(incomplete: str) -> list[str]:
+    return [m for m in _HTTP_METHODS if m.startswith(incomplete.upper())]
+
+
+def _complete_notify(incomplete: str) -> list[str]:
+    return [c for c in _NOTIFY_CHANNELS if c.startswith(incomplete.lower())]
+
+
+def _complete_priority(incomplete: str) -> list[str]:
+    return [p for p in sorted(VALID_PRIORITIES) if p.startswith(incomplete.lower())]
+
+
+def _complete_duration(incomplete: str) -> list[str]:
+    return [d for d in _DURATION_SUGGESTIONS if d.startswith(incomplete)]
 
 
 def _version_callback(value: bool) -> None:
@@ -131,24 +151,29 @@ def _print_summary(stats: Stats, current_state: str) -> None:
 def main(
     url: str = typer.Argument(..., help="URL to poll, e.g. https://example.com"),
     interval: str = typer.Option(
-        "30s", "--interval", "-i", help="Poll interval (e.g. 30s, 1m, 1h)."
+        "30s", "--interval", "-i", help="Poll interval (e.g. 30s, 1m, 1h).",
+        autocompletion=_complete_duration,
     ),
     timeout: str = typer.Option(
-        "10s", "--timeout", "-t", help="Per-request timeout."
+        "10s", "--timeout", "-t", help="Per-request timeout.",
+        autocompletion=_complete_duration,
     ),
     down_after: str = typer.Option(
         "5m",
         "--down-after",
         "-d",
         help="Continuous-downtime threshold for the escalation notification.",
+        autocompletion=_complete_duration,
     ),
     repeat_escalation: str = typer.Option(
         "0",
         "--repeat-escalation",
         help="If non-zero, re-send escalation every N (e.g. 10m). 0 disables.",
+        autocompletion=_complete_duration,
     ),
     method: str = typer.Option(
-        "GET", "--method", "-X", help="HTTP method (GET, HEAD, ...)."
+        "GET", "--method", "-X", help="HTTP method (GET, HEAD, ...).",
+        autocompletion=_complete_method,
     ),
     accept_status: str = typer.Option(
         "200-399",
@@ -193,6 +218,7 @@ def main(
         "desktop",
         "--notify",
         help="Channels: 'desktop', 'phone', 'desktop,phone', or 'none'.",
+        autocompletion=_complete_notify,
     ),
     ntfy_topic: Optional[str] = typer.Option(
         None, "--ntfy-topic", help="ntfy topic (required when --notify includes 'phone')."
@@ -207,6 +233,7 @@ def main(
         "--ntfy-priority",
         help="Default ntfy priority for non-critical notifications. "
         "min/low/default/high/urgent/max.",
+        autocompletion=_complete_priority,
     ),
     ntfy_token: Optional[str] = typer.Option(
         None,
@@ -216,7 +243,7 @@ def main(
     quiet: bool = typer.Option(
         False, "--quiet", "-q", help="Suppress console output (notifications still fire)."
     ),
-    log_file: Optional[str] = typer.Option(
+    log_file: Optional[Path] = typer.Option(
         None,
         "--log-file",
         help="Append log events to this file (rotates at 5 MB, keeps 3 backups).",
@@ -274,7 +301,7 @@ def main(
             "--json-field has no effect with --method HEAD (no response body)"
         )
     if log_file:
-        log_path = Path(log_file).expanduser()
+        log_path = log_file.expanduser()
         log_path.parent.mkdir(parents=True, exist_ok=True)
         fh = logging.handlers.RotatingFileHandler(
             log_path,

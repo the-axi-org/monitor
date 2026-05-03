@@ -244,15 +244,16 @@ class Monitor:
             if result.extracted
             else ""
         )
+        status_part = f"status={result.status}" if result.status is not None else "status=unknown"
         if result.ok:
             line = (
-                f"[{ts}] UP   status={result.status} "
+                f"[{ts}] UP   {status_part} "
                 f"latency={result.latency_ms:.0f}ms state={self._state.value}"
                 + extracted_inline
             )
         else:
             line = (
-                f"[{ts}] DOWN {result.error} "
+                f"[{ts}] DOWN {status_part} "
                 f"latency={result.latency_ms:.0f}ms state={self._state.value}"
                 + extracted_inline
             )

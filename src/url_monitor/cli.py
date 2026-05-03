@@ -145,6 +145,7 @@ def main(
     repeat_escalation: str = typer.Option(
         "0",
         "--repeat-escalation",
+        "-r",
         help="If non-zero, re-send escalation every N (e.g. 10m). 0 disables.",
     ),
     method: str = typer.Option(
@@ -153,23 +154,27 @@ def main(
     accept_status: str = typer.Option(
         "200-399",
         "--accept-status",
+        "-s",
         help="Comma-separated status codes/ranges treated as UP, e.g. '200,204,301-302'.",
     ),
     failures_to_down: int = typer.Option(
         2,
         "--failures-to-down",
+        "-F",
         min=1,
         help="Consecutive failures before declaring DOWN.",
     ),
     successes_to_up: int = typer.Option(
         1,
         "--successes-to-up",
+        "-S",
         min=1,
         help="Consecutive successes before declaring UP.",
     ),
     user_agent: str = typer.Option(
         f"url-monitor/{__version__}",
         "--user-agent",
+        "-a",
         help="User-Agent header.",
     ),
     headers: list[str] = typer.Option(
@@ -181,36 +186,41 @@ def main(
     json_fields: list[str] = typer.Option(
         [],
         "--json-field",
+        "-j",
         help=(
             "Extract a JSON field from the response body. "
             "SPEC: path.to.key or label=path.to.key. Repeatable."
         ),
     ),
     insecure: bool = typer.Option(
-        False, "--insecure", "-k", help="Disable TLS verification."
+        False, "--insecure", "-I", help="Disable TLS verification."
     ),
     notify: str = typer.Option(
         "desktop",
         "--notify",
+        "-n",
         help="Channels: 'desktop', 'phone', 'desktop,phone', or 'none'.",
     ),
     ntfy_topic: Optional[str] = typer.Option(
-        None, "--ntfy-topic", help="ntfy topic (required when --notify includes 'phone')."
+        None, "--ntfy-topic", "-T", help="ntfy topic (required when --notify includes 'phone')."
     ),
     ntfy_server: str = typer.Option(
         "https://ntfy.sh",
         "--ntfy-server",
+        "-N",
         help="ntfy server base URL (override for self-hosted).",
     ),
     ntfy_priority: str = typer.Option(
         "default",
         "--ntfy-priority",
+        "-P",
         help="Default ntfy priority for non-critical notifications. "
         "min/low/default/high/urgent/max.",
     ),
     ntfy_token: Optional[str] = typer.Option(
         None,
         "--ntfy-token",
+        "-A",
         help="Bearer token for self-hosted ntfy with auth.",
     ),
     quiet: bool = typer.Option(
@@ -219,11 +229,13 @@ def main(
     log_file: Optional[str] = typer.Option(
         None,
         "--log-file",
+        "-l",
         help="Append log events to this file (rotates at 5 MB, keeps 3 backups).",
     ),
     version: Optional[bool] = typer.Option(
         None,
         "--version",
+        "-v",
         callback=_version_callback,
         is_eager=True,
         help="Show version and exit.",

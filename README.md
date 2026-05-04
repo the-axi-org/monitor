@@ -75,9 +75,10 @@ No other files are left behind (see [Files created](#files-created)).
 ```sh
 url-monitor https://example.com
 url-monitor https://api.example.com -i 15s -d 2m
-url-monitor https://example.com --notify desktop,phone --ntfy-topic my-secret-topic-x7q2
-url-monitor https://example.com --notify phone --ntfy-topic my-topic     # phone only
-url-monitor http://localhost:1/ -i 2s -d 10s --failures-to-down 1 --notify none   # smoke test
+url-monitor https://example.com -n desktop,phone -T my-secret-topic-x7q2
+url-monitor https://example.com -n phone -T my-topic                     # phone only
+url-monitor https://example.com -U 10m -n none                           # heartbeat every 10m, no notifications
+url-monitor http://localhost:1/ -i 2s -d 10s -F 1 -n none               # smoke test
 ```
 
 Run `url-monitor --help` for the full option list.
@@ -89,21 +90,42 @@ Run `url-monitor --help` for the full option list.
 | `--interval`, `-i` | `30s` | Poll interval. Accepts `30s`, `5m`, `1h`, `2d`, or bare seconds. |
 | `--timeout`, `-t` | `10s` | Per-request timeout. |
 | `--down-after`, `-d` | `5m` | Continuous-downtime threshold for the "still down" notification. |
-| `--repeat-escalation` | `0` | If non-zero, re-send the "still down" notification every N (e.g. `10m`). |
+| `--repeat-escalation`, `-D` | `0` | If non-zero, re-send the "still down" notification every N (e.g. `10m`). |
+| `--repeat-up`, `-U` | `0` | If non-zero, re-send a "URL UP" heartbeat notification every N while the service stays up (e.g. `10m`). |
 | `--method`, `-X` | `GET` | HTTP method (`HEAD` is more polite for liveness checks). |
-| `--accept-status` | `200-399` | Codes/ranges treated as UP, e.g. `200,204,301-302`. |
-| `--failures-to-down` | `2` | Consecutive failures before declaring DOWN (debounces flaky links). |
-| `--successes-to-up` | `1` | Consecutive successes before declaring UP. |
+| `--accept-status`, `-s` | `200-399` | Codes/ranges treated as UP, e.g. `200,204,301-302`. |
+| `--failures-to-down`, `-F` | `2` | Consecutive failures before declaring DOWN (debounces flaky links). |
+| `--successes-to-up`, `-S` | `1` | Consecutive successes before declaring UP. |
+| `--user-agent`, `-a` | `url-monitor/<version>` | User-Agent header. |
 | `--header`, `-H` | — | Repeatable. Extra request header: `Key: Value`. |
-| `--json-field SPEC` | — | Extract a JSON field from the response body. SPEC: `path.to.key` or `label=path.to.key`. Repeatable. |
-| `--insecure`, `-k` | off | Skip TLS certificate verification. |
-| `--notify` | `desktop` | Comma-separated channels: `desktop`, `phone`, `desktop,phone`, or `none`. |
-| `--ntfy-topic` | — | Required when `phone` is in `--notify`. |
-| `--ntfy-server` | `https://ntfy.sh` | Override for self-hosted ntfy. |
-| `--ntfy-priority` | `default` | Default priority for non-critical (recovery) phone notifications. |
-| `--ntfy-token` | — | Bearer token for self-hosted ntfy with auth. |
+| `--json-field`, `-j` | — | Extract a JSON field from the response body. SPEC: `path.to.key` or `label=path.to.key`. Repeatable. |
+| `--insecure`, `-I` | off | Skip TLS certificate verification. |
+| `--notify`, `-n` | `desktop` | Comma-separated channels: `desktop`, `phone`, `desktop,phone`, or `none`. |
+| `--ntfy-topic`, `-T` | — | Required when `phone` is in `--notify`. |
+| `--ntfy-server`, `-N` | `https://ntfy.sh` | Override for self-hosted ntfy. |
+| `--ntfy-priority`, `-P` | `default` | Default priority for non-critical (recovery) phone notifications. |
+| `--ntfy-token`, `-A` | — | Bearer token for self-hosted ntfy with auth. |
 | `--quiet`, `-q` | off | Suppress console output; notifications still fire. |
-| `--log-file PATH` | — | Append log events to a file (rotates at 5 MB, 3 backups). |
+| `--log-file`, `-l` | — | Append log events to a file (rotates at 5 MB, 3 backups). |
+| `--version`, `-v` | — | Print version and exit. |
+
+---
+
+## Shell autocomplete
+
+url-monitor can install tab completion for bash, zsh, fish, and PowerShell.
+
+```sh
+# install completion for your current shell
+url-monitor --install-completion
+
+# print the completion script without installing (for manual setup)
+url-monitor --show-completion
+```
+
+After installing, restart your shell (or `source ~/.bashrc` / `source ~/.zshrc`).
+Tab completion covers duration options (`--interval`, `--down-after`, etc.),
+`--method`, `--notify` channels, and `--ntfy-priority`.
 
 ---
 
@@ -147,6 +169,11 @@ notifications use the `--ntfy-priority` level (default: `default`).
   Was down since 2026-04-30 14:23:11 PDT
   Total downtime: 7m 41s
   Recovered at: 2026-04-30 14:30:52 PDT
+  ```
+- **Heartbeat UP** (when `--repeat-up` is set, fires every N seconds while the service stays up):
+  ```
+  URL UP: example.com
+  URL: https://example.com/health
   ```
 
 Ctrl+C stops the loop and prints a session summary (polls, outages, total

@@ -168,8 +168,15 @@ def main(
     repeat_escalation: str = typer.Option(
         "0",
         "--repeat-escalation",
-        "-r",
+        "-D",
         help="If non-zero, re-send escalation every N (e.g. 10m). 0 disables.",
+        autocompletion=_complete_duration,
+    ),
+    repeat_up: str = typer.Option(
+        "0",
+        "--repeat-up",
+        "-U",
+        help="If non-zero, re-send UP notification every N while service stays up (e.g. 10m). 0 disables.",
         autocompletion=_complete_duration,
     ),
     method: str = typer.Option(
@@ -274,6 +281,7 @@ def main(
         timeout_s = parse_duration(timeout)
         down_after_s = parse_duration(down_after)
         repeat_s = parse_duration(repeat_escalation)
+        repeat_up_s = parse_duration(repeat_up)
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from exc
 
@@ -335,6 +343,7 @@ def main(
                 timeout_s=timeout_s,
                 down_after_s=down_after_s,
                 repeat_s=repeat_s,
+                repeat_up_s=repeat_up_s,
                 method=method,
                 accepted_statuses=accepted_statuses,
                 failures_to_down=failures_to_down,
@@ -362,6 +371,7 @@ async def _run(
     timeout_s: float,
     down_after_s: float,
     repeat_s: float,
+    repeat_up_s: float,
     method: str,
     accepted_statuses: set[int],
     failures_to_down: int,
@@ -423,6 +433,7 @@ async def _run(
         interval=interval_s,
         down_after=down_after_s,
         repeat_escalation=repeat_s,
+        repeat_up=repeat_up_s,
         failures_to_down=failures_to_down,
         successes_to_up=successes_to_up,
         quiet=quiet,

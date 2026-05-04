@@ -27,6 +27,7 @@ class MonitorConfig:
     interval: float
     down_after: float
     repeat_escalation: float
+    repeat_up: float
     failures_to_down: int
     successes_to_up: int
     quiet: bool
@@ -55,6 +56,7 @@ class Monitor:
         self._host = urlparse(config.url).hostname or config.url
         self.stats = Stats(started_at=self._now_wall())
         self._inflight: set[asyncio.Task[None]] = set()
+        self._last_up_notify_monotonic: float | None = None
 
     @property
     def state(self) -> State:
@@ -107,6 +109,8 @@ class Monitor:
 
         if self._state in (State.DOWN, State.DOWN_ESCALATED):
             self._maybe_escalate(result.extracted)
+        elif self._state is State.UP:
+            self._maybe_notify_up(result.extracted)
 
     def _on_success(self, result: Result) -> None:
         self._consecutive_fails = 0
@@ -143,6 +147,7 @@ class Monitor:
             first_failure_monotonic=self._pending_first_failure_monotonic,
             last_reason=result.error or "unknown",
         )
+        self._last_up_notify_monotonic = None
         self._state = State.DOWN
         self._notify_down(self._outage, result.extracted)
 
@@ -183,8 +188,25 @@ class Monitor:
         )
         self.stats.record_outage(downtime)
         self._notify_recovered(outage, recovered_at, downtime, extracted)
+        self._last_up_notify_monotonic = time.monotonic()
         self._state = State.UP
         self._outage = None
+
+    def _maybe_notify_up(self, extracted: dict[str, str]) -> None:
+        if self._config.repeat_up <= 0:
+            return
+        now = time.monotonic()
+        if (
+            self._last_up_notify_monotonic is None
+            or now - self._last_up_notify_monotonic >= self._config.repeat_up
+        ):
+            self._notify_up(extracted)
+            self._last_up_notify_monotonic = now
+
+    def _notify_up(self, extracted: dict[str, str]) -> None:
+        title = f"URL UP: {self._host}"
+        body = f"URL: {self._config.url}" + _format_extracted(extracted)
+        self._dispatch(title, body, Severity.NORMAL)
 
     def _notify_down(self, outage: Outage, extracted: dict[str, str]) -> None:
         title = f"URL DOWN: {self._host}"

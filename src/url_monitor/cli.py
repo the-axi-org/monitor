@@ -20,6 +20,7 @@ from url_monitor.monitor import Monitor, MonitorConfig
 from url_monitor.notifier import (
     CompositeNotifier,
     DesktopBackend,
+    MacOSNotifier,
     NtfyBackend,
     NullNotifier,
 )
@@ -398,7 +399,10 @@ async def _run(
     backends = []
     if "desktop" in channels:
         try:
-            backends.append(DesktopBackend(app_name="url-monitor"))
+            if sys.platform == "darwin":
+                backends.append(MacOSNotifier())
+            else:
+                backends.append(DesktopBackend(app_name="url-monitor"))
         except Exception as exc:
             logging.getLogger(__name__).warning(
                 "Failed to initialize desktop notifications: %s", exc

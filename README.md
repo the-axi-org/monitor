@@ -429,9 +429,8 @@ tmux new-session -d -s mon 'url-monitor https://example.com --log-file ~/url-mon
 
 ## Per-OS notes
 
-- **macOS**: the first run prompts for notification permission — allow it. The
-  notification is attributed to the Python interpreter (cosmetic — unavoidable
-  for unsigned CLI tools).
+- **macOS**: the first run prompts for notification permission — allow it.
+  Notifications are sent via `osascript`, so no code-signing warning appears.
 - **Windows**: toasts land in Action Center. **Focus Assist / Do Not Disturb
   will silently swallow them** — disable Focus Assist if you rely on alerts.
 - **Linux**: needs a running `org.freedesktop.Notifications` daemon (every

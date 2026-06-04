@@ -53,6 +53,26 @@ class DesktopBackend:
         return None
 
 
+class MacOSNotifier:
+    """macOS notification backend via osascript — no code signing required."""
+
+    async def send(self, title: str, body: str, severity: Severity) -> None:
+        import json as _json
+
+        script = f"display notification {_json.dumps(body)} with title {_json.dumps(title)}"
+        proc = await asyncio.create_subprocess_exec(
+            "osascript",
+            "-e",
+            script,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        await proc.wait()
+
+    async def aclose(self) -> None:
+        return None
+
+
 class NtfyBackend:
     def __init__(
         self,
